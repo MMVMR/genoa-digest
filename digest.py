@@ -8,7 +8,7 @@ QUERIES = [
     "Genoa architecture history",
 ]
 DAYS = 14
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-3.5-flash-lite"
 SEEN_FILE = "seen.json"
 
 
