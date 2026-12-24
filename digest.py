@@ -63,10 +63,19 @@ def summarize(title, abstract):
         json={"contents": [{"parts": [{"text": prompt}]}]},
         timeout=120,
     )
+    if r.status_code != 200:
+        print("Gemini error", r.status_code, r.text[:300])
+        return "Резюме получить не удалось."
     try:
         return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
     except Exception:
+        print("Gemini bad response", r.text[:300])
         return "Резюме получить не удалось."
+
+
+def relevant(w):
+    t = ((w.get("display_name") or "") + " " + abstract_text(w.get("abstract_inverted_index"))).lower()
+    return any(k in t for k in ("genova", "genoa", "genovese", "genoese", "liguri"))
 
 
 def send(body):
@@ -81,7 +90,7 @@ def send(body):
 
 def main():
     seen = load_seen()
-    works = [w for w in fetch_works() if w["id"] not in seen]
+    works = [w for w in fetch_works() if w["id"] not in seen and relevant(w)]
     if not works:
         print("Новых публикаций нет")
         return
