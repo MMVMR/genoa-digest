@@ -74,7 +74,7 @@ def summarize(title, abstract):
 
 
 def relevant(w):
-    t = ((w.get("display_name") or "") + " " + abstract_text(w.get("abstract_inverted_index"))).lower()
+    t = (w.get("display_name") or w.get("title") or "").lower()
     return any(k in t for k in ("genova", "genoa", "genovese", "genoese", "liguri"))
 
 
