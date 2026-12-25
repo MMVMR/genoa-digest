@@ -1,9 +1,14 @@
-name: genoa-digest
+name: Genoa monthly monitor
 
 on:
   schedule:
-    - cron: "0 6 1,15 * *"
+    - cron: "0 6 3 * *"
   workflow_dispatch:
+    inputs:
+      month:
+        description: "Месяц в формате YYYY-MM (пусто = прошлый месяц)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -17,16 +22,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests
-      - name: Run digest
-        run: python digest.py
+      - name: Run monitor
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
-      - name: Save seen list
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TARGET_MONTH: ${{ github.event.inputs.month }}
+        run: python digest.py
+      - name: Save registry
         run: |
-          git config user.name "digest-bot"
-          git config user.email "digest-bot@users.noreply.github.com"
-          git add seen.json || true
-          git diff --cached --quiet || (git commit -m "Update seen list" && git push)
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add registry.md
+          git diff --cached --quiet || (git commit -m "Update registry" && git push)
