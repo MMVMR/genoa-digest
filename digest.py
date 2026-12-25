@@ -105,6 +105,12 @@ def main():
     month = target_month()
     system = read("monitor.md") + "\n\n=====\nФАЙЛ criteria.md:\n\n" + read("criteria.md")
     registry = read("registry.md")
+    fixed = resolve_links(registry)
+    if fixed != registry:
+        with open("registry.md", "w", encoding="utf-8") as f:
+            f.write(fixed)
+        registry = fixed
+        
     user = (
         f"TARGET_MONTH: {month}\n"
         f"Сегодняшняя дата: {datetime.date.today().isoformat()}\n\n"
