@@ -1,86 +1,72 @@
-import os, json, smtplib, datetime, requests
+import os, re, sys, smtplib, datetime, requests
 from email.mime.text import MIMEText
 
-QUERIES = [
-    "Genova immagine della città storia",
-    "piazze di Genova storia urbanistica",
-    "Genoa urban history piazza",
-    "Genoa architecture history",
-]
-DAYS = 14
-MODEL = "gemini-3.5-flash-lite"
-SEEN_FILE = "seen.json"
+MODEL = "gemini-3.5-flash"
 
 
-def load_seen():
-    try:
-        return set(json.load(open(SEEN_FILE, encoding="utf-8")))
-    except Exception:
-        return set()
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
-def abstract_text(inv):
-    if not inv:
-        return ""
-    words = {}
-    for w, positions in inv.items():
-        for p in positions:
-            words[p] = w
-    return " ".join(words[i] for i in sorted(words))
+def target_month():
+    m = os.environ.get("TARGET_MONTH", "").strip()
+    if m:
+        return m
+    first = datetime.date.today().replace(day=1)
+    prev = first - datetime.timedelta(days=1)
+    return prev.strftime("%Y-%m")
 
 
-def fetch_works():
-    since = (datetime.date.today() - datetime.timedelta(days=DAYS)).isoformat()
-    found = {}
-    for q in QUERIES:
-        r = requests.get(
-            "https://api.openalex.org/works",
-            params={
-                "search": q,
-                "filter": f"from_publication_date:{since}",
-                "per-page": 15,
-                "mailto": os.environ["EMAIL_FROM"],
-            },
-            timeout=60,
+def ask(system, user):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+    body = {
+        "system_instruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "tools": [{"google_search": {}}, {"url_context": {}}],
+    }
+    for _ in range(2):
+        r = requests.post(
+            url,
+            headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+            json=body,
+            timeout=600,
         )
-        if r.status_code != 200:
-            continue
-        for w in r.json().get("results", []):
-            found[w["id"]] = w
-    return list(found.values())
-
-
-def summarize(title, abstract):
-    prompt = (
-        "Сделай резюме публикации на русском языке в 3-4 предложениях. "
-        "Опирайся только на данные ниже, ничего не придумывай. "
-        "Если данных мало, так и скажи.\n\n"
-        f"Название: {title}\nАннотация: {abstract or 'нет'}"
-    )
-    r = requests.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-        headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
-        json={"contents": [{"parts": [{"text": prompt}]}]},
-        timeout=120,
-    )
-    if r.status_code != 200:
-        print("Gemini error", r.status_code, r.text[:300])
-        return "Резюме получить не удалось."
+        if r.status_code == 200:
+            break
+        print("Gemini error", r.status_code, r.text[:500])
+    else:
+        return ""
     try:
-        return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        return "\n".join(p.get("text", "") for p in parts).strip()
     except Exception:
-        print("Gemini bad response", r.text[:300])
-        return "Резюме получить не удалось."
+        print("Gemini bad response", r.text[:500])
+        return ""
 
 
-def relevant(w):
-    t = (w.get("display_name") or w.get("title") or "").lower()
-    return any(k in t for k in ("genova", "genoa", "genovese", "genoese", "liguri"))
+def new_rows(report, registry):
+    i = report.rfind("Блок 4")
+    if i < 0:
+        return []
+    rows = []
+    for line in report[i:].splitlines():
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        if not s.strip("|-: "):
+            continue
+        if re.match(r"\|\s*(Год|Year)\b", s, re.I):
+            continue
+        if s in registry:
+            continue
+        rows.append(s)
+    return rows
 
 
-def send(body):
+def send(month, body):
     msg = MIMEText(body, "plain", "utf-8")
-    msg["Subject"] = "Дайджест по истории Генуи"
+    msg["Subject"] = f"Мониторинг символики Генуи: {month}"
     msg["From"] = os.environ["EMAIL_FROM"]
     msg["To"] = os.environ["EMAIL_TO"]
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
@@ -89,22 +75,29 @@ def send(body):
 
 
 def main():
-    seen = load_seen()
-    works = [w for w in fetch_works() if w["id"] not in seen and relevant(w)]
-    if not works:
-        print("Новых публикаций нет")
-        return
-    parts = []
-    for w in works[:20]:
-        title = w.get("display_name") or "Без названия"
-        link = w.get("doi") or w["id"]
-        date = w.get("publication_date", "")
-        text = summarize(title, abstract_text(w.get("abstract_inverted_index")))
-        parts.append(f"{title}\n{date}\n{link}\n{text}")
-        seen.add(w["id"])
-    send("\n\n----------\n\n".join(parts))
-    json.dump(sorted(seen), open(SEEN_FILE, "w", encoding="utf-8"), ensure_ascii=False)
-    print(f"Отправлено публикаций: {len(parts)}")
+    month = target_month()
+    system = read("monitor.md") + "\n\n=====\nФАЙЛ criteria.md:\n\n" + read("criteria.md")
+    registry = read("registry.md")
+    user = (
+        f"TARGET_MONTH: {month}\n"
+        f"Сегодняшняя дата: {datetime.date.today().isoformat()}\n\n"
+        f"REGISTRY_FILE (содержимое registry.md):\n\n{registry}\n\n"
+        "Выполни ежемесячный мониторинг по инструкции. Используй поиск в интернете "
+        "и чтение страниц. Не выдумывай публикации и ссылки: указывай только то, "
+        "что реально нашёл и открыл."
+    )
+    report = ask(system, user)
+    if not report:
+        print("Отчёт не получен")
+        sys.exit(1)
+    rows = new_rows(report, registry)
+    if rows:
+        with open("registry.md", "a", encoding="utf-8") as f:
+            if not registry.endswith("\n"):
+                f.write("\n")
+            f.write("\n".join(rows) + "\n")
+    send(month, report)
+    print(f"Отчёт за {month} отправлен, новых строк в реестре: {len(rows)}")
 
 
 main()
