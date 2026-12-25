@@ -1,7 +1,7 @@
 import os, re, sys, smtplib, datetime, requests
 from email.mime.text import MIMEText
 
-MODEL = "gemini-helium".
+MODEL = "gemini-helium"
 
 
 def read(path):
