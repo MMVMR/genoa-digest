@@ -45,6 +45,33 @@ def ask(system, user):
         return ""
 
 
+def resolve_links(text):
+    pat = re.compile(
+        r"https://vertexaisearch\.cloud\.google\.com/grounding-api-redirect/[A-Za-z0-9_\-=]+"
+    )
+    cache = {}
+
+    def fix(m):
+        u = m.group(0)
+        if u not in cache:
+            try:
+                r = requests.get(
+                    u,
+                    allow_redirects=True,
+                    timeout=20,
+                    stream=True,
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                final = r.url
+                r.close()
+                cache[u] = u if "vertexaisearch" in final else final
+            except Exception:
+                cache[u] = u
+        return cache[u]
+
+    return pat.sub(fix, text)
+
+
 def new_rows(report, registry):
     i = report.rfind("Блок 4")
     if i < 0:
@@ -90,6 +117,7 @@ def main():
     if not report:
         print("Отчёт не получен")
         sys.exit(1)
+    report = resolve_links(report)
     rows = new_rows(report, registry)
     if rows:
         with open("registry.md", "a", encoding="utf-8") as f:
